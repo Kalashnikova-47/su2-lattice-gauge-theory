@@ -1,13 +1,17 @@
 # Build artifacts
-
 *.o
 *.a
 *.so
 *.out
+*.i
+gmon.out
 su2_sim
 benchmark
 build/
+build-debug/
 bin/
+CMakeUserPresets.json
+.cache/
 
 # Python
 __pycache__/
@@ -33,4 +37,3 @@ results/figures/*
 # Editor / IDE
 .vscode/
 .idea/
-EOF

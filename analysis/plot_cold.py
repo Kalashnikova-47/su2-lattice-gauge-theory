@@ -3,14 +3,15 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 
 plt.style.use("seaborn-v0_8-whitegrid")
-volumes = [16, 8, 12]
-colors = ["#1f77b4", "#ff7f0e", "#2ca02c"]
+volumes = [8, 12, 16]
+colors = ["#ff7f0e", "#2ca02c", "#1f77b4"]
+zorders = [2, 3, 4]
 
 # COLD START
 
 # Binder Cumulant U_4
 plt.figure(figsize=(6, 4.5))
-for L, color in zip(volumes, colors):
+for L, color, z in zip(volumes, colors, zorders):
     try:
         df = pd.read_csv(f"su2_cold_L{L}.csv")
         ecolor = mcolors.to_rgba(color, alpha=0.4)
@@ -24,6 +25,7 @@ for L, color in zip(volumes, colors):
             label=f"L = {L}",
             capsize=3,
             markersize=5,
+            zorder=z,
         )
     except FileNotFoundError:
         print(f"Warning: su2_cold_L{L}.csv not found.")
@@ -50,7 +52,7 @@ print(f"Saved: {filename_u4}")
 # Finite-Size Scaling of Connected Susceptibility
 
 plt.figure(figsize=(6, 4.5))
-for L, color in zip(volumes, colors):
+for L, color, z in zip(volumes, colors, zorders):
     try:
         df = pd.read_csv(f"su2_cold_L{L}.csv")
         ecolor = mcolors.to_rgba(color, alpha=0.4)
@@ -64,6 +66,7 @@ for L, color in zip(volumes, colors):
             label=f"L = {L}",
             capsize=3,
             markersize=5,
+            zorder=z,
         )
     except FileNotFoundError:
         pass
@@ -88,7 +91,7 @@ print(f"Saved: {filename_chi}")
 
 # Polyakov Loop Expectation Value
 plt.figure(figsize=(6, 4.5))
-for L, color in zip(volumes, colors):
+for L, color, z in zip(volumes, colors, zorders):
     try:
         df = pd.read_csv(f"su2_cold_L{L}.csv")
         ecolor = mcolors.to_rgba(color, alpha=0.4)
@@ -102,6 +105,7 @@ for L, color in zip(volumes, colors):
             label=f"L = {L}",
             capsize=3,
             markersize=5,
+            zorder=z,
         )
     except FileNotFoundError:
         pass
@@ -115,7 +119,7 @@ plt.axvline(
 )
 plt.title("Polyakov Loop", fontsize=12, fontweight="bold")
 plt.xlabel("Coupling ($\\beta$)", fontsize=12)
-plt.ylabel("Polyakov Loop $\\langle P \\rangle$", fontsize=12)
+plt.ylabel("Polyakov Loop $\\langle |\\bar{L}| \\rangle$", fontsize=12)
 plt.legend(loc="upper left", fontsize=12)
 plt.tight_layout()
 

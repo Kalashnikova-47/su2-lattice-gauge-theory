@@ -1,60 +1,59 @@
 # SU(2) Lattice Gauge Theory
 
-A C++17 implementation of **SU(2) lattice gauge theory** using Monte Carlo methods. This project studies the finite-temperature deconfinement transition on a 4D lattice, featuring OpenMP parallelization, exact heat bath sampling, and finite-size scaling analysis.
+A C++17 / OpenMP implementation of **3+1D pure $SU(2)$ lattice gauge theory** using Monte Carlo methods to study the finite-temperature deconfinement phase transition and finite-size scaling.
 
 ## Features
 
 - **Physics & Algorithms:**
-  - SU(2) gauge field implementation using unit quaternions.
-  - Exact Kennedy-Pendleton heat bath algorithm for SU(2) link updates.
-  - Observables: Plaquette, Polyakov loop, connected susceptibility ($\chi_L$), and Binder cumulant ($U_4$).
-  - Binned jackknife statistical error analysis handling non-linear cross-correlations.
-  - Hot (random) and cold (identity) start initializations.
-- **Performance:**
-  - Race-free checkerboard (even/odd) lattice decomposition.
-  - OpenMP parallelization for multi-core scaling.
-  - Robust thread-safe RNG using `std::mt19937` seeded via `splitmix64` to prevent state overlap.
-  - Automated strong-scaling benchmarks.
+  - Unit-quaternion $SU(2)$ gauge field representation.
+  - Plaquette, Polyakov loop, connected susceptibility ($\chi_L$), and Binder cumulant ($U_4$).
+  - Joint binned jackknife error analysis preserving inter-observable covariance.
+  - Hot (random) and cold (identity) start ensembles.
+- **Performance & Tooling:**
+  - Race-free checkerboard (even/odd) lattice decomposition with OpenMP parallelization.
+  - 64-bit `splitmix64`-seeded `std::mt19937_64` per-thread RNGs.
+  - CLI-configurable parameter scans and strong-scaling MLUPS benchmarks.
+  - CMake + CTest physics verification suite (gauge invariance, unitarity, asymptotic limits, statistics).
 
 ## Prerequisites
 
-To build and run the simulation, you will need:
-- A C++ compiler with C++17 support (e.g., `g++` or `clang++`).
-- OpenMP (usually bundled with modern compilers).
+- A C++17 compiler (`g++` or `clang++`) with OpenMP support.
+- CMake ($\ge 3.16$).
 - Python 3.x with `matplotlib`, `numpy`, and `pandas` (for analysis scripts).
 
-## Building and Running
+## Build & Test
 
-Compile the simulation using the provided Makefile:
 ```bash
-make
+make test
+./build/su2_sim --help
 ```
 
 ## Structure
 
 ```text
 .
-├── src/
+├── CMakeLists.txt
+├── Makefile
+├── include/su2/
 │   ├── benchmarks.hpp
+│   ├── config.hpp
 │   ├── kernels.hpp
 │   ├── lattice.hpp
-│   ├── main.cpp
 │   ├── observables.hpp
 │   ├── statistics.hpp
 │   └── su2.hpp
-│
+├── src/
+│   └── main.cpp
+├── tests/
+│   ├── test_physics.cpp
+│   └── test_statistics.cpp
 ├── analysis/
 │   ├── plot_cold.py
 │   └── plot_hot.py
-│
 ├── results/
 │   ├── raw/
 │   ├── processed/
 │   └── figures/
-│
-├── docs/
-│   └── LQCD.pdf
-│
-├── Makefile
-└── README.md
+└── docs/
+    └── LQCD.pdf
 ```

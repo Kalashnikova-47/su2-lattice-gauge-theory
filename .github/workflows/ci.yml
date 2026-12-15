@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        build_type: [ Release, Debug ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake (${{ matrix.build_type }})
+        run: |
+          SANITIZERS="OFF"
+          if [ "${{ matrix.build_type }}" = "Debug" ]; then
+            SANITIZERS="ON"
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DSU2_ENABLE_SANITIZERS=${SANITIZERS}
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
