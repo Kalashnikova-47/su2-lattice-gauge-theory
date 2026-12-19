@@ -6,14 +6,21 @@ A C++17 / OpenMP implementation of **3+1D pure $SU(2)$ lattice gauge theory** us
 
 - **Physics & Algorithms:**
   - Unit-quaternion $SU(2)$ gauge field representation.
+  - Hybrid Creutz / **Kennedy–Pendleton (1985)** exact heatbath with trig-free **Marsaglia $S^2$** vector reconstruction.
+  - **Microcanonical Overrelaxation (OR)** via Cayley–Hamilton Householder reflection (`1 HB + N_OR` hybrid schedule) to suppress critical slowing down near $\beta_c$.
   - Plaquette, Polyakov loop, connected susceptibility ($\chi_L$), and Binder cumulant ($U_4$).
-  - Joint binned jackknife error analysis preserving inter-observable covariance.
+  - Joint binned jackknife error analysis, **Madras–Sokal integrated autocorrelation time ($\tau_{\text{int}}$)**, and optional raw Markov-chain trajectory streaming (`--save-timeseries`).
   - Hot (random) and cold (identity) start ensembles.
 - **Performance & Tooling:**
-  - Race-free checkerboard (even/odd) lattice decomposition with OpenMP parallelization.
+  - Race-free checkerboard (even/odd) lattice decomposition and OpenMP-parallelized observable reductions.
   - 64-bit `splitmix64`-seeded `std::mt19937_64` per-thread RNGs.
   - CLI-configurable parameter scans and strong-scaling MLUPS benchmarks.
-  - CMake + CTest physics verification suite (gauge invariance, unitarity, asymptotic limits, statistics).
+  - CMake + CTest physics verification suite (gauge invariance, unitarity, single-link Bessel moments, OR conservation, asymptotic limits, statistics).
+
+## Engineering & Physics Progression Guides
+
+Each tier documents the physical motivation, mathematical derivations, worked examples, empirical benchmarks, and exercises:
+- **[Tier 2 — Monte Carlo Dynamics & Algorithmic Physics](docs/tiers/tier2_mcmc_dynamics.md)** *(Kennedy–Pendleton, Overrelaxation, Critical Slowing Down & $\tau_{\text{int}}$)*
 
 ## Prerequisites
 
@@ -55,5 +62,7 @@ make test
 │   ├── processed/
 │   └── figures/
 └── docs/
-    └── LQCD.pdf
+    ├── LQCD.pdf
+    └── tiers/
+        └── tier2_mcmc_dynamics.md
 ```
