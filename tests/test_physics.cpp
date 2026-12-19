@@ -136,6 +136,69 @@ void test_strong_and_weak_coupling_limits() {
     std::cout << "[PASS] Strong-coupling & weak-coupling asymptotic plaquette limits\n";
 }
 
+// Exact ratio I_2(k) / I_1(k) via convergent power series (accurate to 1e-15 for k <= 20).
+double bessel_i2_over_i1(double k) {
+    const double half_k = 0.5 * k;
+    const double x2 = half_k * half_k;
+    double term1 = half_k;               // m=0 for I_1: (k/2)^1 / (0! 1!)
+    double term2 = 0.5 * half_k * half_k; // m=0 for I_2: (k/2)^2 / (0! 2!)
+    double sum1 = term1;
+    double sum2 = term2;
+    for (int m = 1; m <= 45; m++) {
+        term1 *= x2 / (static_cast<double>(m) * static_cast<double>(m + 1));
+        term2 *= x2 / (static_cast<double>(m) * static_cast<double>(m + 2));
+        sum1 += term1;
+        sum2 += term2;
+    }
+    return sum2 / sum1;
+}
+
+void test_single_link_boltzmann_moments() {
+    std::mt19937_64 rng(20261219ULL);
+    const int n_samples = 120000;
+
+    // Test Creutz branch (k = 0.8), KP crossover (k = 2.0), and deep KP (k = 12.0)
+    for (double k : {0.8, 2.0, 12.0}) {
+        const su2::SU2 V = su2::random_su2(rng);
+        const double a = 2.5;
+        const double beta = k / a;
+        const su2::SU2 K(a * V.q[0], a * V.q[1], a * V.q[2], a * V.q[3]);
+
+        double sum_w0 = 0.0, sum_w0_sq = 0.0;
+        double sum_w1 = 0.0, sum_w2 = 0.0, sum_w3 = 0.0;
+        double sum_w1_sq = 0.0, sum_w2_sq = 0.0, sum_w3_sq = 0.0;
+
+        for (int i = 0; i < n_samples; i++) {
+            const su2::SU2 U = su2::su2_heatbath(K, beta, rng);
+            // Recover W = U * V, whose distribution must be dW * exp(k * w0)
+            const su2::SU2 W = su2::mul(U, V);
+            sum_w0 += W.q[0];
+            sum_w0_sq += W.q[0] * W.q[0];
+            sum_w1 += W.q[1];
+            sum_w2 += W.q[2];
+            sum_w3 += W.q[3];
+            sum_w1_sq += W.q[1] * W.q[1];
+            sum_w2_sq += W.q[2] * W.q[2];
+            sum_w3_sq += W.q[3] * W.q[3];
+        }
+
+        const double exact_w0 = bessel_i2_over_i1(k);
+        const double exact_w0_sq = 1.0 - (3.0 / k) * exact_w0;
+        const double exact_wi_sq = exact_w0 / k;
+
+        REQUIRE(std::abs(sum_w0 / n_samples - exact_w0) < 0.005);
+        REQUIRE(std::abs(sum_w0_sq / n_samples - exact_w0_sq) < 0.005);
+        REQUIRE(std::abs(sum_w1 / n_samples) < 0.006);
+        REQUIRE(std::abs(sum_w2 / n_samples) < 0.006);
+        REQUIRE(std::abs(sum_w3 / n_samples) < 0.006);
+        REQUIRE(std::abs(sum_w1_sq / n_samples - exact_wi_sq) < 0.005);
+        REQUIRE(std::abs(sum_w2_sq / n_samples - exact_wi_sq) < 0.005);
+        REQUIRE(std::abs(sum_w3_sq / n_samples - exact_wi_sq) < 0.005);
+    }
+
+    std::cout << "[PASS] Single-link Kennedy-Pendleton & Marsaglia S^2 exact Bessel moments\n";
+}
+
 }  // namespace
 
 int main() {
@@ -143,5 +206,6 @@ int main() {
     test_gauge_invariance();
     test_unitarity_and_reproducibility();
     test_strong_and_weak_coupling_limits();
+    test_single_link_boltzmann_moments();
     return 0;
 }
