@@ -19,8 +19,10 @@ inline void run_benchmark(const std::string& out_dir = "results/raw",
                           int ls = 12,
                           int lt = 4,
                           int sweeps = 500,
-                          double beta = 2.30) {
-    const int warmup_sweeps = 50;
+                          double beta = 2.30,
+                          int n_hb = 1,
+                          int n_or = 4) {
+    const int warmup_sweeps = 20;
     const int therm_sweeps = 100;
 
     Lattice ref_lat(ls, ls, ls, lt);
@@ -33,7 +35,7 @@ inline void run_benchmark(const std::string& out_dir = "results/raw",
     }
 
     for (int i = 0; i < therm_sweeps; i++) {
-        heatbath_sweep_parallel(ref_lat, beta, rngs);
+        hybrid_step_parallel(ref_lat, beta, n_hb, n_or, rngs);
     }
 
     std::string csv_path = out_dir + "/benchmark.csv";
@@ -42,11 +44,12 @@ inline void run_benchmark(const std::string& out_dir = "results/raw",
 
     double time_1_thread = 0.0;
     const std::vector<int> thread_counts = {1, 2, 4, 8, 12, 16};
+    const double sweeps_per_step = static_cast<double>(n_hb + n_or);
     const double total_links_updated =
-        static_cast<double>(sweeps) * static_cast<double>(ref_lat.vol) * static_cast<double>(ND);
+        static_cast<double>(sweeps) * sweeps_per_step * static_cast<double>(ref_lat.vol) * static_cast<double>(ND);
 
     std::cout << "\n>>> Starting Performance Benchmark (" << ls << "^3 x " << lt
-              << ", " << sweeps << " sweeps)...\n";
+              << ", " << sweeps << " hybrid steps [" << n_hb << " HB + " << n_or << " OR])...\n";
 
     int prev_threads = omp_get_max_threads();
     for (int t : thread_counts) {
@@ -59,12 +62,12 @@ inline void run_benchmark(const std::string& out_dir = "results/raw",
 
         omp_set_num_threads(t);
         for (int i = 0; i < warmup_sweeps; i++) {
-            heatbath_sweep_parallel(lat, beta, rngs);
+            hybrid_step_parallel(lat, beta, n_hb, n_or, rngs);
         }
 
         double start_time = omp_get_wtime();
         for (int i = 0; i < sweeps; i++) {
-            heatbath_sweep_parallel(lat, beta, rngs);
+            hybrid_step_parallel(lat, beta, n_hb, n_or, rngs);
         }
         double time_taken = omp_get_wtime() - start_time;
 

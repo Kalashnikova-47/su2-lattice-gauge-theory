@@ -21,6 +21,8 @@ struct SimConfig {
     int n_therm = 1000;
     int n_meas = 500;
     int n_skip = 5;
+    int n_hb = 1;
+    int n_or = 4;
     int jk_bin_size = 20;
     double beta_min = 2.10;
     double beta_max = 2.60;
@@ -45,9 +47,11 @@ inline void print_usage(const char* prog) {
         << "  --beta-min <float>  Minimum coupling beta (default: 2.10)\n"
         << "  --beta-max <float>  Maximum coupling beta (default: 2.60)\n"
         << "  --n-beta <int>      Number of beta points (default: 51)\n"
-        << "  --therm <int>       Thermalization sweeps (default: 1000)\n"
+        << "  --therm <int>       Thermalization steps (default: 1000)\n"
         << "  --meas <int>        Number of measurements per beta (default: 500)\n"
-        << "  --skip <int>        Sweeps between measurements (default: 5)\n"
+        << "  --skip <int>        Compound steps between measurements (default: 5)\n"
+        << "  --n-hb <int>        Heatbath sweeps per compound step (default: 1)\n"
+        << "  --n-or <int>        Overrelaxation sweeps per compound step (default: 4)\n"
         << "  --bin-size <int>    Jackknife bin size (default: 20)\n"
         << "  --seed <uint64>     Base 64-bit RNG seed (default: 123456789)\n"
         << "  --out-dir <path>    Output directory for CSVs (default: results/raw)\n"
@@ -121,6 +125,14 @@ inline bool parse_args(int argc, char** argv, SimConfig& cfg) {
             const char* v = need_val(arg);
             if (!v) return false;
             cfg.n_skip = std::stoi(v);
+        } else if (arg == "--n-hb") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            cfg.n_hb = std::stoi(v);
+        } else if (arg == "--n-or") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            cfg.n_or = std::stoi(v);
         } else if (arg == "--bin-size") {
             const char* v = need_val(arg);
             if (!v) return false;

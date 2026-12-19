@@ -199,6 +199,80 @@ void test_single_link_boltzmann_moments() {
     std::cout << "[PASS] Single-link Kennedy-Pendleton & Marsaglia S^2 exact Bessel moments\n";
 }
 
+void test_microcanonical_overrelaxation() {
+    std::mt19937_64 rng(998877ULL);
+
+    // 1. Single-link identity: Householder reflection == V^dag * U^dag * V^dag,
+    //    exact action conservation ReTr(U' K) == ReTr(U K), and involution (U')' == U.
+    for (int i = 0; i < 1000; i++) {
+        const su2::SU2 U = su2::random_su2(rng);
+        const su2::SU2 V = su2::random_su2(rng);
+        const double a = 3.7;
+        const su2::SU2 K(a * V.q[0], a * V.q[1], a * V.q[2], a * V.q[3]);
+
+        const su2::SU2 U_or = su2::su2_overrelax(U, K);
+        const su2::SU2 U_grp = su2::mul(su2::dag(V), su2::mul(su2::dag(U), su2::dag(V)));
+
+        for (int c = 0; c < 4; c++) {
+            REQUIRE(std::abs(U_or.q[c] - U_grp.q[c]) < 1e-14);
+        }
+
+        const double action_before = su2::mul(U, K).q[0];
+        const double action_after = su2::mul(U_or, K).q[0];
+        REQUIRE(std::abs(action_before - action_after) < 1e-13);
+
+        const su2::SU2 U_back = su2::su2_overrelax(U_or, K);
+        for (int c = 0; c < 4; c++) {
+            REQUIRE(std::abs(U_back.q[c] - U.q[c]) < 1e-14);
+        }
+    }
+
+    // 2. Full 4D lattice checkerboard OR conservation: global plaquette action
+    //    must remain invariant to machine precision while links move non-trivially.
+    omp_set_num_threads(2);
+    su2::Lattice lat(4, 4, 4, 4);
+    lat.hot_start(rng);
+    const std::vector<su2::SU2> links_init = lat.links;
+    const double plaq_init = su2::measure_plaquette(lat);
+
+    for (int sw = 0; sw < 25; sw++) {
+        su2::overrelax_sweep_parallel(lat);
+    }
+
+    const double plaq_after = su2::measure_plaquette(lat);
+    REQUIRE(std::abs(plaq_init - plaq_after) < 1e-13);
+
+    double total_disp = 0.0;
+    for (std::size_t idx = 0; idx < lat.links.size(); idx++) {
+        REQUIRE(std::abs(su2::norm2(lat.links[idx]) - 1.0) < 1e-13);
+        double d2 = 0.0;
+        for (int c = 0; c < 4; c++) {
+            double dq = lat.links[idx].q[c] - links_init[idx].q[c];
+            d2 += dq * dq;
+        }
+        total_disp += std::sqrt(d2);
+    }
+    REQUIRE(total_disp / static_cast<double>(lat.links.size()) > 0.5);
+
+    // 3. Hybrid (1 HB + 4 OR) equilibrium verification in weak coupling (beta = 16.0).
+    std::vector<std::mt19937_64> rngs(2);
+    rngs[0].seed(su2::splitmix64_seed(31415ULL, 0));
+    rngs[1].seed(su2::splitmix64_seed(31415ULL, 1));
+    lat.cold_start();
+    for (int sw = 0; sw < 50; sw++) {
+        su2::hybrid_step_parallel(lat, 16.0, 1, 4, rngs);
+    }
+    double sum_p = 0.0;
+    const int n_meas = 100;
+    for (int m = 0; m < n_meas; m++) {
+        su2::hybrid_step_parallel(lat, 16.0, 1, 4, rngs);
+        sum_p += su2::measure_plaquette(lat);
+    }
+    REQUIRE(std::abs(sum_p / n_meas - 0.953125) < 0.004);
+
+    std::cout << "[PASS] Microcanonical overrelaxation conservation, involution & hybrid equilibrium\n";
+}
+
 }  // namespace
 
 int main() {
@@ -207,5 +281,6 @@ int main() {
     test_unitarity_and_reproducibility();
     test_strong_and_weak_coupling_limits();
     test_single_link_boltzmann_moments();
+    test_microcanonical_overrelaxation();
     return 0;
 }

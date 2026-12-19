@@ -124,6 +124,28 @@ inline SU2 su2_heatbath(const SU2& K, double beta, RNG& rng) {
     return U;
 }
 
+// Microcanonical overrelaxation update: deterministic group reflection
+//   U' = V^dag * U^dag * V^dag = (2 <U, K^dag> / ||K||^2) K^dag - U
+// derived via Cayley-Hamilton on SU(2). Preserves local action ReTr(U * K)
+// identically (Delta S = 0), requires zero RNG draws, and satisfies (U')' = U.
+inline SU2 su2_overrelax(const SU2& U, const SU2& K) {
+    const double a2 = norm2(K);
+    if (a2 < 1e-28) return U;
+
+    const double dot =
+        U.q[0] * K.q[0] - U.q[1] * K.q[1] - U.q[2] * K.q[2] - U.q[3] * K.q[3];
+    const double scale = (2.0 * dot) / a2;
+
+    SU2 U_prime(
+        scale * K.q[0] - U.q[0],
+       -scale * K.q[1] - U.q[1],
+       -scale * K.q[2] - U.q[2],
+       -scale * K.q[3] - U.q[3]
+    );
+    reunitarize(U_prime);
+    return U_prime;
+}
+
 template <typename RNG>
 inline void heatbath_sweep_parallel(Lattice& lat, double beta, std::vector<RNG>& thread_rngs) {
     for (int mu = 0; mu < ND; mu++) {
@@ -150,6 +172,40 @@ inline void heatbath_sweep_parallel(Lattice& lat, double beta, std::vector<RNG>&
                 lat.U(s, mu) = su2_heatbath(compute_staple(lat, s, mu), beta, rng);
             }
         }
+    }
+}
+
+// One full checkerboard overrelaxation sweep across all directions mu.
+// Requires no RNGs and conserves the global Wilson action to machine precision.
+inline void overrelax_sweep_parallel(Lattice& lat) {
+    for (int mu = 0; mu < ND; mu++) {
+        #pragma omp parallel for
+        for (std::size_t i = 0; i < lat.even_sites.size(); i++) {
+            int s = lat.even_sites[i];
+            lat.U(s, mu) = su2_overrelax(lat.U(s, mu), compute_staple(lat, s, mu));
+        }
+
+        #pragma omp parallel for
+        for (std::size_t i = 0; i < lat.odd_sites.size(); i++) {
+            int s = lat.odd_sites[i];
+            lat.U(s, mu) = su2_overrelax(lat.U(s, mu), compute_staple(lat, s, mu));
+        }
+    }
+}
+
+// Hybrid Monte Carlo compound step: n_hb heatbath sweeps (ergodicity) followed
+// by n_or microcanonical overrelaxation sweeps (critical slowing down suppression).
+template <typename RNG>
+inline void hybrid_step_parallel(Lattice& lat,
+                                 double beta,
+                                 int n_hb,
+                                 int n_or,
+                                 std::vector<RNG>& thread_rngs) {
+    for (int i = 0; i < n_hb; i++) {
+        heatbath_sweep_parallel(lat, beta, thread_rngs);
+    }
+    for (int i = 0; i < n_or; i++) {
+        overrelax_sweep_parallel(lat);
     }
 }
 

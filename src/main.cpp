@@ -54,7 +54,8 @@ void run_scan(const su2::SimConfig& cfg) {
             file_hot << "beta,P,P_err,L,L_err,chi,chi_err,U4,U4_err\n";
         }
 
-        std::cout << "\nStarting Scan on " << LS << "^3 x " << cfg.Lt << "...\n";
+        std::cout << "\nStarting Scan on " << LS << "^3 x " << cfg.Lt
+                  << " [" << cfg.n_hb << " HB + " << cfg.n_or << " OR]...\n";
 
         for (int ib = 0; ib < cfg.n_beta; ib++) {
             const double beta = cfg.beta_min + static_cast<double>(ib) * db;
@@ -63,14 +64,14 @@ void run_scan(const su2::SimConfig& cfg) {
                 su2::Lattice lat_c(LS, LS, LS, cfg.Lt);
                 lat_c.cold_start();
                 for (int sw = 0; sw < cfg.n_therm; sw++) {
-                    su2::heatbath_sweep_parallel(lat_c, beta, rngs_cold);
+                    su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, rngs_cold);
                 }
 
                 std::vector<double> P_ts(static_cast<std::size_t>(cfg.n_meas));
                 std::vector<double> L_ts(static_cast<std::size_t>(cfg.n_meas));
                 for (int m = 0; m < cfg.n_meas; m++) {
                     for (int sk = 0; sk < cfg.n_skip; sk++) {
-                        su2::heatbath_sweep_parallel(lat_c, beta, rngs_cold);
+                        su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, rngs_cold);
                     }
                     P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_c);
                     L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_c);
@@ -91,14 +92,14 @@ void run_scan(const su2::SimConfig& cfg) {
                 su2::Lattice lat_h(LS, LS, LS, cfg.Lt);
                 lat_h.hot_start(rngs_hot[0]);
                 for (int sw = 0; sw < cfg.n_therm; sw++) {
-                    su2::heatbath_sweep_parallel(lat_h, beta, rngs_hot);
+                    su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, rngs_hot);
                 }
 
                 std::vector<double> P_ts(static_cast<std::size_t>(cfg.n_meas));
                 std::vector<double> L_ts(static_cast<std::size_t>(cfg.n_meas));
                 for (int m = 0; m < cfg.n_meas; m++) {
                     for (int sk = 0; sk < cfg.n_skip; sk++) {
-                        su2::heatbath_sweep_parallel(lat_h, beta, rngs_hot);
+                        su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, rngs_hot);
                     }
                     P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_h);
                     L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_h);
@@ -137,7 +138,7 @@ int main(int argc, char** argv) {
         run_scan(cfg);
     }
     if (cfg.mode == su2::RunMode::All || cfg.mode == su2::RunMode::BenchmarkOnly) {
-        su2::run_benchmark(cfg.out_dir, cfg.bench_ls, cfg.bench_lt, cfg.bench_sweeps, cfg.bench_beta);
+        su2::run_benchmark(cfg.out_dir, cfg.bench_ls, cfg.bench_lt, cfg.bench_sweeps, cfg.bench_beta, cfg.n_hb, cfg.n_or);
     }
 
     return 0;
