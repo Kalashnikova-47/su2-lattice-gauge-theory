@@ -67,7 +67,18 @@ void test_gauge_invariance() {
 
     REQUIRE(std::abs(plaq_before - plaq_after) < 1e-13);
     REQUIRE(std::abs(poly_before - poly_after) < 1e-13);
-    std::cout << "[PASS] Local SU(2) gauge invariance (delta < 1e-13)\n";
+
+    // Verify OpenMP parallel observable reductions agree across thread counts
+    omp_set_num_threads(1);
+    const double plaq_1t = su2::measure_plaquette(lat);
+    const double poly_1t = su2::measure_polyakov(lat);
+    omp_set_num_threads(4);
+    const double plaq_4t = su2::measure_plaquette(lat);
+    const double poly_4t = su2::measure_polyakov(lat);
+    REQUIRE(std::abs(plaq_1t - plaq_4t) < 1e-14);
+    REQUIRE(std::abs(poly_1t - poly_4t) < 1e-14);
+
+    std::cout << "[PASS] Local SU(2) gauge invariance & parallel observable reduction (delta < 1e-13)\n";
 }
 
 void test_unitarity_and_reproducibility() {

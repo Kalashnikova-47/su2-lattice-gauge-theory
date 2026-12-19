@@ -32,6 +32,7 @@ struct SimConfig {
     RunMode mode = RunMode::All;
     bool run_cold = true;
     bool run_hot = true;
+    bool save_timeseries = false;
     int bench_ls = 12;
     int bench_lt = 4;
     int bench_sweeps = 500;
@@ -58,6 +59,7 @@ inline void print_usage(const char* prog) {
         << "  --mode <all|scan|benchmark>  Execution mode (default: all)\n"
         << "  --cold-only         Run only cold-start ensemble\n"
         << "  --hot-only          Run only hot-start ensemble\n"
+        << "  --save-timeseries   Stream raw per-measurement (P, L) trajectories to CSV\n"
         << "  --bench-ls <int>    Benchmark spatial size (default: 12)\n"
         << "  --bench-sweeps <int> Benchmark sweeps per thread count (default: 500)\n"
         << "  -h, --help          Show this help message\n";
@@ -162,6 +164,8 @@ inline bool parse_args(int argc, char** argv, SimConfig& cfg) {
         } else if (arg == "--hot-only") {
             cfg.run_cold = false;
             cfg.run_hot = true;
+        } else if (arg == "--save-timeseries") {
+            cfg.save_timeseries = true;
         } else if (arg == "--bench-ls") {
             const char* v = need_val(arg);
             if (!v) return false;

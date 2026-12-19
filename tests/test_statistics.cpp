@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <vector>
 
 #include "su2/statistics.hpp"
@@ -53,10 +54,45 @@ void test_jackknife_derived() {
     std::cout << "[PASS] Joint derived jackknife observables & guards\n";
 }
 
+void test_integrated_autocorr_time() {
+    std::mt19937_64 rng(1234567ULL);
+    std::normal_distribution<double> norm(0.0, 1.0);
+
+    // 1. i.i.d. white noise: exact tau_int = 0.5, N_eff = N
+    {
+        const std::size_t N = 20000;
+        std::vector<double> white(N);
+        for (std::size_t i = 0; i < N; i++) white[i] = norm(rng);
+        const double tau = su2::integrated_autocorr_time(white);
+        REQUIRE(std::abs(tau - 0.5) < 0.08);
+        const double n_eff = su2::effective_sample_size(N, tau);
+        REQUIRE(std::abs(n_eff - static_cast<double>(N)) < 0.16 * static_cast<double>(N));
+    }
+
+    // 2. AR(1) Markov chain x_{t+1} = rho * x_t + eps_t:
+    //    exact tau_int = 0.5 * (1 + rho) / (1 - rho).
+    for (double rho : {0.80, 0.90}) {
+        const std::size_t N = 50000;
+        std::vector<double> ar1(N);
+        double x = 0.0;
+        for (int burn = 0; burn < 500; burn++) x = rho * x + norm(rng);
+        for (std::size_t i = 0; i < N; i++) {
+            x = rho * x + norm(rng);
+            ar1[i] = x;
+        }
+        const double exact_tau = 0.5 * (1.0 + rho) / (1.0 - rho);
+        const double est_tau = su2::integrated_autocorr_time(ar1);
+        REQUIRE(std::abs(est_tau - exact_tau) < 0.15 * exact_tau);
+    }
+
+    std::cout << "[PASS] Madras-Sokal integrated autocorrelation time on white noise & AR(1)\n";
+}
+
 }  // namespace
 
 int main() {
     test_jackknife_exact();
     test_jackknife_derived();
+    test_integrated_autocorr_time();
     return 0;
 }
