@@ -40,4 +40,8 @@ if(BUILD_TESTING)
     add_executable(test_statistics tests/test_statistics.cpp)
     target_link_libraries(test_statistics PRIVATE su2_headers)
     add_test(NAME statistics_estimators COMMAND test_statistics)
+
+    add_executable(test_rng tests/test_rng.cpp)
+    target_link_libraries(test_rng PRIVATE su2_headers)
+    add_test(NAME rng_streams COMMAND test_rng)
 endif()
