@@ -12,7 +12,13 @@ namespace su2 {
 enum class RunMode {
     All,
     ScanOnly,
-    BenchmarkOnly
+    BenchmarkOnly,
+    Roofline
+};
+
+enum class LayoutKind {
+    SoA,
+    AoS
 };
 
 struct SimConfig {
@@ -30,12 +36,13 @@ struct SimConfig {
     std::uint64_t seed = 123456789ULL;
     std::string out_dir = "results/raw";
     RunMode mode = RunMode::All;
+    LayoutKind layout = LayoutKind::SoA;
     bool run_cold = true;
     bool run_hot = true;
     bool save_timeseries = false;
-    int bench_ls = 12;
+    int bench_ls = 16;
     int bench_lt = 4;
-    int bench_sweeps = 500;
+    int bench_sweeps = 200;
     double bench_beta = 2.30;
 };
 
@@ -56,12 +63,13 @@ inline void print_usage(const char* prog) {
         << "  --bin-size <int>    Jackknife bin size (default: 20)\n"
         << "  --seed <uint64>     Base 64-bit RNG seed (default: 123456789)\n"
         << "  --out-dir <path>    Output directory for CSVs (default: results/raw)\n"
-        << "  --mode <all|scan|benchmark>  Execution mode (default: all)\n"
+        << "  --layout <soa|aos>  Memory/kernel backend (default: soa)\n"
+        << "  --mode <all|scan|benchmark|roofline>  Execution mode (default: all)\n"
         << "  --cold-only         Run only cold-start ensemble\n"
         << "  --hot-only          Run only hot-start ensemble\n"
         << "  --save-timeseries   Stream raw per-measurement (P, L) trajectories to CSV\n"
-        << "  --bench-ls <int>    Benchmark spatial size (default: 12)\n"
-        << "  --bench-sweeps <int> Benchmark sweeps per thread count (default: 500)\n"
+        << "  --bench-ls <int>    Benchmark spatial size (default: 16)\n"
+        << "  --bench-sweeps <int> Benchmark compound steps per thread count (default: 200)\n"
         << "  -h, --help          Show this help message\n";
 }
 
@@ -147,6 +155,16 @@ inline bool parse_args(int argc, char** argv, SimConfig& cfg) {
             const char* v = need_val(arg);
             if (!v) return false;
             cfg.out_dir = v;
+        } else if (arg == "--layout") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            std::string l = v;
+            if (l == "soa") cfg.layout = LayoutKind::SoA;
+            else if (l == "aos") cfg.layout = LayoutKind::AoS;
+            else {
+                std::cerr << "Error: unknown --layout '" << l << "'\n";
+                return false;
+            }
         } else if (arg == "--mode") {
             const char* v = need_val(arg);
             if (!v) return false;
@@ -154,6 +172,7 @@ inline bool parse_args(int argc, char** argv, SimConfig& cfg) {
             if (m == "all") cfg.mode = RunMode::All;
             else if (m == "scan") cfg.mode = RunMode::ScanOnly;
             else if (m == "benchmark") cfg.mode = RunMode::BenchmarkOnly;
+            else if (m == "roofline") cfg.mode = RunMode::Roofline;
             else {
                 std::cerr << "Error: unknown --mode '" << m << "'\n";
                 return false;

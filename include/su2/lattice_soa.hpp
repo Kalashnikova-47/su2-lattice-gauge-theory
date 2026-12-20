@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <new>
 #include <omp.h>
@@ -24,9 +26,9 @@ namespace su2 {
 //   xh  = x / 2 in [0, Lx/2),
 //   h   = row * (Lx/2) + xh in [0, vol/2).
 //
-// Every (parity, mu, comp) plane is padded to a multiple of 8 doubles (64 bytes),
-// guaranteeing cache-line alignment and contiguous unit-stride vector loads along xh.
-// Eliminates the 36 B/site fwd/bwd/parity index tables completely.
+// Stores compact 1D row-shift tables over (y, z, t) (n_rows = vol / Lx entries,
+// ~0.78 B/site at Lx=32 vs. 36 B/site in 4D AoS tables) to eliminate all integer
+// division/modulo instructions from stencil inner loops.
 struct LatticeSoA {
     int L[ND];
     int Lxh;
@@ -36,6 +38,11 @@ struct LatticeSoA {
     std::size_t plane_stride;
     std::size_t total_doubles;
     double* data = nullptr;
+
+    // Compact (y, z, t)-row navigation (axis index 0 -> y, 1 -> z, 2 -> t)
+    std::vector<std::array<int, 3>> row_fwd;
+    std::vector<std::array<int, 3>> row_bwd;
+    std::vector<std::uint8_t> row_yzt_parity;
 
     LatticeSoA(int Lx, int Ly, int Lz, int Lt) {
         if (Lx <= 0 || Ly <= 0 || Lz <= 0 || Lt <= 0 || (Lx % 2) != 0) {
@@ -52,9 +59,34 @@ struct LatticeSoA {
         plane_stride = (static_cast<std::size_t>(half_vol) + 7ULL) & ~7ULL;
         total_doubles = 2ULL * ND * 4ULL * plane_stride;
 
+        build_row_tables();
+
         data = static_cast<double*>(
             ::operator new[](total_doubles * sizeof(double), std::align_val_t{64}));
         cold_start();  // Parallel static schedule performs NUMA first-touch page placement
+    }
+
+    void build_row_tables() {
+        row_fwd.resize(static_cast<std::size_t>(n_rows));
+        row_bwd.resize(static_cast<std::size_t>(n_rows));
+        row_yzt_parity.resize(static_cast<std::size_t>(n_rows));
+
+        for (int t = 0; t < L[3]; t++) {
+            const int tp = (t + 1) % L[3];
+            const int tm = (t - 1 + L[3]) % L[3];
+            for (int z = 0; z < L[2]; z++) {
+                const int zp = (z + 1) % L[2];
+                const int zm = (z - 1 + L[2]) % L[2];
+                for (int y = 0; y < L[1]; y++) {
+                    const int yp = (y + 1) % L[1];
+                    const int ym = (y - 1 + L[1]) % L[1];
+                    const auto r = static_cast<std::size_t>(row_idx(y, z, t));
+                    row_fwd[r] = {row_idx(yp, z, t), row_idx(y, zp, t), row_idx(y, z, tp)};
+                    row_bwd[r] = {row_idx(ym, z, t), row_idx(y, zm, t), row_idx(y, z, tm)};
+                    row_yzt_parity[r] = static_cast<std::uint8_t>((y + z + t) & 1);
+                }
+            }
+        }
     }
 
     ~LatticeSoA() {
@@ -70,11 +102,13 @@ struct LatticeSoA {
           vol(other.vol),
           half_vol(other.half_vol),
           plane_stride(other.plane_stride),
-          total_doubles(other.total_doubles) {
+          total_doubles(other.total_doubles),
+          row_fwd(other.row_fwd),
+          row_bwd(other.row_bwd),
+          row_yzt_parity(other.row_yzt_parity) {
         data = static_cast<double*>(
             ::operator new[](total_doubles * sizeof(double), std::align_val_t{64}));
 
-        // Preserve NUMA first-touch affinity across rows during copy
         #pragma omp parallel for schedule(static)
         for (int row = 0; row < n_rows; row++) {
             const std::size_t offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(Lxh);
@@ -106,7 +140,10 @@ struct LatticeSoA {
           half_vol(other.half_vol),
           plane_stride(other.plane_stride),
           total_doubles(other.total_doubles),
-          data(other.data) {
+          data(other.data),
+          row_fwd(std::move(other.row_fwd)),
+          row_bwd(std::move(other.row_bwd)),
+          row_yzt_parity(std::move(other.row_yzt_parity)) {
         other.data = nullptr;
     }
 
@@ -121,6 +158,9 @@ struct LatticeSoA {
             plane_stride = other.plane_stride;
             total_doubles = other.total_doubles;
             data = other.data;
+            row_fwd = std::move(other.row_fwd);
+            row_bwd = std::move(other.row_bwd);
+            row_yzt_parity = std::move(other.row_yzt_parity);
             other.data = nullptr;
         }
         return *this;
@@ -135,6 +175,9 @@ struct LatticeSoA {
         std::swap(plane_stride, other.plane_stride);
         std::swap(total_doubles, other.total_doubles);
         std::swap(data, other.data);
+        std::swap(row_fwd, other.row_fwd);
+        std::swap(row_bwd, other.row_bwd);
+        std::swap(row_yzt_parity, other.row_yzt_parity);
     }
 
     inline double* plane(int parity, int mu, int comp) noexcept {
@@ -147,6 +190,18 @@ struct LatticeSoA {
 
     inline int row_idx(int y, int z, int t) const noexcept {
         return y + L[1] * (z + L[2] * t);
+    }
+
+    inline int step_row_fwd(int row, int dir) const noexcept {
+        return (dir == 0) ? row : row_fwd[static_cast<std::size_t>(row)][static_cast<std::size_t>(dir - 1)];
+    }
+
+    inline int step_row_bwd(int row, int dir) const noexcept {
+        return (dir == 0) ? row : row_bwd[static_cast<std::size_t>(row)][static_cast<std::size_t>(dir - 1)];
+    }
+
+    inline int x_bit(int parity, int row) const noexcept {
+        return parity ^ static_cast<int>(row_yzt_parity[static_cast<std::size_t>(row)]);
     }
 
     inline SU2 load_link(int parity, int mu, int h) const noexcept {
@@ -165,7 +220,6 @@ struct LatticeSoA {
         plane(parity, mu, 3)[h] = U.q[3];
     }
 
-    // Parallel NUMA first-touch cold start matching the sweep's static row schedule.
     void cold_start() noexcept {
         #pragma omp parallel for schedule(static)
         for (int row = 0; row < n_rows; row++) {
@@ -187,7 +241,6 @@ struct LatticeSoA {
         }
     }
 
-    // Parallel hot start using per-thread RNG pool.
     template <typename AlignedRNGVec>
     void hot_start_parallel(AlignedRNGVec& rngs) noexcept {
         #pragma omp parallel
@@ -202,24 +255,6 @@ struct LatticeSoA {
                     for (int mu = 0; mu < ND; mu++) {
                         for (int xh = 0; xh < Lxh; xh++) {
                             store_link(p, mu, h0 + xh, random_su2(rng));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    template <typename RNG>
-    void hot_start_serial(RNG& rng) {
-        for (int t = 0; t < L[3]; t++) {
-            for (int z = 0; z < L[2]; z++) {
-                for (int y = 0; y < L[1]; y++) {
-                    const int r = row_idx(y, z, t);
-                    for (int x = 0; x < L[0]; x++) {
-                        const int p = (x + y + z + t) & 1;
-                        const int h = r * Lxh + (x >> 1);
-                        for (int mu = 0; mu < ND; mu++) {
-                            store_link(p, mu, h, random_su2(rng));
                         }
                     }
                 }
@@ -268,17 +303,6 @@ struct LatticeSoA {
     }
 };
 
-// Helper computing shifted (y, z, t) row index for step (+delta_dir1, +delta_dir2).
-inline int shifted_row_idx(const LatticeSoA& lat,
-                           int y, int z, int t,
-                           int dir1, int delta1,
-                           int dir2 = -1, int delta2 = 0) noexcept {
-    int c[4] = {0, y, z, t};
-    if (dir1 > 0) c[dir1] = (c[dir1] + delta1 + lat.L[dir1]) % lat.L[dir1];
-    if (dir2 > 0) c[dir2] = (c[dir2] + delta2 + lat.L[dir2]) % lat.L[dir2];
-    return lat.row_idx(c[1], c[2], c[3]);
-}
-
 // Universal half-x index shift for x = 2*xh + bit under dx in {-1, 0, +1}.
 inline int shifted_xh(int xh, int bit, int dx, int Lxh) noexcept {
     if (dx > 0) {
@@ -289,45 +313,40 @@ inline int shifted_xh(int xh, int bit, int dx, int Lxh) noexcept {
     return xh;
 }
 
-// Scalar reference staple evaluation directly on LatticeSoA (table-free stencil).
-inline SU2 compute_staple_soa_site(const LatticeSoA& lat,
-                                   int parity,
-                                   int y, int z, int t,
-                                   int xh,
-                                   int mu) noexcept {
+// Division-free scalar staple evaluation directly on LatticeSoA using row_fwd/row_bwd.
+inline SU2 compute_staple_soa_row_site(const LatticeSoA& lat,
+                                       int parity,
+                                       int row,
+                                       int xh,
+                                       int mu) noexcept {
     const int q = 1 - parity;
-    const int bit = (parity + y + z + t) & 1;
+    const int bit = lat.x_bit(parity, row);
     const int Lxh = lat.Lxh;
 
-    const int row_cur = lat.row_idx(y, z, t);
-    const int row_pmu = shifted_row_idx(lat, y, z, t, mu, +1);
-    const int xh_pmu = shifted_xh(xh, bit, (mu == 0) ? +1 : 0, Lxh);
-    const int h_cur = row_cur * Lxh + xh;
-    const int h_pmu = row_pmu * Lxh + xh_pmu;
+    const int row_pmu = lat.step_row_fwd(row, mu);
+    const int dx_pmu = (mu == 0) ? +1 : 0;
+    const int h_cur = row * Lxh + xh;
+    const int h_pmu = row_pmu * Lxh + shifted_xh(xh, bit, dx_pmu, Lxh);
 
     SU2 K(0.0, 0.0, 0.0, 0.0);
     for (int nu = 0; nu < ND; nu++) {
         if (nu == mu) continue;
 
-        const int row_pnu = shifted_row_idx(lat, y, z, t, nu, +1);
-        const int row_mnu = shifted_row_idx(lat, y, z, t, nu, -1);
-        const int row_pmu_mnu = shifted_row_idx(lat, y, z, t, mu, +1, nu, -1);
+        const int row_pnu = lat.step_row_fwd(row, nu);
+        const int row_mnu = lat.step_row_bwd(row, nu);
+        const int row_pmu_mnu = lat.step_row_bwd(row_pmu, nu);
 
-        const int xh_pnu = shifted_xh(xh, bit, (nu == 0) ? +1 : 0, Lxh);
-        const int xh_mnu = shifted_xh(xh, bit, (nu == 0) ? -1 : 0, Lxh);
-        const int dx_diag = ((mu == 0) ? +1 : 0) + ((nu == 0) ? -1 : 0);
-        const int xh_pmu_mnu = shifted_xh(xh, bit, dx_diag, Lxh);
+        const int dx_pnu = (nu == 0) ? +1 : 0;
+        const int dx_mnu = (nu == 0) ? -1 : 0;
 
-        const int h_pnu = row_pnu * Lxh + xh_pnu;
-        const int h_mnu = row_mnu * Lxh + xh_mnu;
-        const int h_pmu_mnu = row_pmu_mnu * Lxh + xh_pmu_mnu;
+        const int h_pnu = row_pnu * Lxh + shifted_xh(xh, bit, dx_pnu, Lxh);
+        const int h_mnu = row_mnu * Lxh + shifted_xh(xh, bit, dx_mnu, Lxh);
+        const int h_pmu_mnu = row_pmu_mnu * Lxh + shifted_xh(xh, bit, dx_pmu + dx_mnu, Lxh);
 
-        // Forward staple: U_nu(s+mu) [parity q] * U_mu^dag(s+nu) [parity q] * U_nu^dag(s) [parity p]
         const SU2 F = mul(lat.load_link(q, nu, h_pmu),
                           mul(dag(lat.load_link(q, mu, h_pnu)),
                               dag(lat.load_link(parity, nu, h_cur))));
 
-        // Backward staple: U_nu^dag(s+mu-nu) [parity p] * U_mu^dag(s-nu) [parity q] * U_nu(s-nu) [parity q]
         const SU2 B = mul(dag(lat.load_link(parity, nu, h_pmu_mnu)),
                           mul(dag(lat.load_link(q, mu, h_mnu)),
                               lat.load_link(q, nu, h_mnu)));
@@ -335,6 +354,14 @@ inline SU2 compute_staple_soa_site(const LatticeSoA& lat,
         K = add(K, add(F, B));
     }
     return K;
+}
+
+inline SU2 compute_staple_soa_site(const LatticeSoA& lat,
+                                   int parity,
+                                   int y, int z, int t,
+                                   int xh,
+                                   int mu) noexcept {
+    return compute_staple_soa_row_site(lat, parity, lat.row_idx(y, z, t), xh, mu);
 }
 
 }  // namespace su2

@@ -2,11 +2,10 @@
 //  3+1D SU(2) Lattice Gauge Theory — finite-size scaling study
 //
 //  Algorithm:      Hybrid Kennedy-Pendleton heatbath + Overrelaxation
-//                  (checkerboard OpenMP decomposition)
-//  RNG:            std::mt19937_64 seeded via splitmix64
+//  HPC Backend:    Checkerboard-split SoA + Single-Region OpenMP + AVX2
+//                  with 64B cache-aligned xoshiro256++ RNGs
 //  Error:          Binned jackknife + Madras-Sokal tau_int
-//  Output:         <out_dir>/su2_{cold,hot}_L*.csv + benchmark.csv
-//                  (+ optional <out_dir>/timeseries/*.csv)
+//  Output:         <out_dir>/su2_{cold,hot}_L*.csv + benchmark CSVs
 // ================================================================
 
 #include <cmath>
@@ -23,8 +22,12 @@
 #include "su2/benchmarks.hpp"
 #include "su2/config.hpp"
 #include "su2/kernels.hpp"
+#include "su2/kernels_soa.hpp"
 #include "su2/lattice.hpp"
+#include "su2/lattice_soa.hpp"
 #include "su2/observables.hpp"
+#include "su2/observables_soa.hpp"
+#include "su2/rng.hpp"
 #include "su2/statistics.hpp"
 #include "su2/su2.hpp"
 
@@ -78,13 +81,22 @@ void evaluate_and_record(std::ofstream& summary_file,
 
 void run_scan(const su2::SimConfig& cfg) {
     const int max_threads = omp_get_max_threads();
-    std::vector<std::mt19937_64> rngs_cold(static_cast<std::size_t>(max_threads));
-    std::vector<std::mt19937_64> rngs_hot(static_cast<std::size_t>(max_threads));
+
+    std::vector<su2::CacheAlignedRNG<su2::Xoshiro256PlusPlus>> soa_rngs_cold(
+        static_cast<std::size_t>(max_threads));
+    std::vector<su2::CacheAlignedRNG<su2::Xoshiro256PlusPlus>> soa_rngs_hot(
+        static_cast<std::size_t>(max_threads));
+
+    std::vector<std::mt19937_64> aos_rngs_cold(static_cast<std::size_t>(max_threads));
+    std::vector<std::mt19937_64> aos_rngs_hot(static_cast<std::size_t>(max_threads));
 
     for (int i = 0; i < max_threads; i++) {
-        rngs_cold[static_cast<std::size_t>(i)].seed(su2::splitmix64_seed(cfg.seed, i));
-        rngs_hot[static_cast<std::size_t>(i)].seed(
-            su2::splitmix64_seed(cfg.seed ^ 0x9e3779b97f4a7c15ULL, i));
+        const auto sc = su2::splitmix64_seed(cfg.seed, i);
+        const auto sh = su2::splitmix64_seed(cfg.seed ^ 0x9e3779b97f4a7c15ULL, i);
+        soa_rngs_cold[static_cast<std::size_t>(i)].seed(sc);
+        soa_rngs_hot[static_cast<std::size_t>(i)].seed(sh);
+        aos_rngs_cold[static_cast<std::size_t>(i)].seed(sc);
+        aos_rngs_hot[static_cast<std::size_t>(i)].seed(sh);
     }
 
     if (cfg.save_timeseries) {
@@ -97,6 +109,7 @@ void run_scan(const su2::SimConfig& cfg) {
     const int sweeps_per_step = cfg.n_hb + cfg.n_or;
 
     for (int LS : cfg.volumes) {
+        const bool use_soa = (cfg.layout == su2::LayoutKind::SoA) && ((LS % 2) == 0);
         std::ofstream file_cold;
         std::ofstream file_hot;
 
@@ -110,27 +123,42 @@ void run_scan(const su2::SimConfig& cfg) {
         }
 
         std::cout << "\nStarting Scan on " << LS << "^3 x " << cfg.Lt
-                  << " [" << cfg.n_hb << " HB + " << cfg.n_or << " OR]...\n";
+                  << " [" << cfg.n_hb << " HB + " << cfg.n_or << " OR, "
+                  << (use_soa ? "SoA+AVX2" : "AoS") << "]...\n";
 
         for (int ib = 0; ib < cfg.n_beta; ib++) {
             const double beta = cfg.beta_min + static_cast<double>(ib) * db;
             const std::string btag = format_beta_tag(beta);
 
             if (cfg.run_cold) {
-                su2::Lattice lat_c(LS, LS, LS, cfg.Lt);
-                lat_c.cold_start();
-                for (int sw = 0; sw < cfg.n_therm; sw++) {
-                    su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, rngs_cold);
-                }
-
                 std::vector<double> P_ts(static_cast<std::size_t>(cfg.n_meas));
                 std::vector<double> L_ts(static_cast<std::size_t>(cfg.n_meas));
-                for (int m = 0; m < cfg.n_meas; m++) {
-                    for (int sk = 0; sk < cfg.n_skip; sk++) {
-                        su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, rngs_cold);
+
+                if (use_soa) {
+                    su2::LatticeSoA lat_c(LS, LS, LS, cfg.Lt);
+                    for (int sw = 0; sw < cfg.n_therm; sw++) {
+                        su2::hybrid_step_soa(lat_c, beta, cfg.n_hb, cfg.n_or, soa_rngs_cold);
                     }
-                    P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_c);
-                    L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_c);
+                    for (int m = 0; m < cfg.n_meas; m++) {
+                        for (int sk = 0; sk < cfg.n_skip; sk++) {
+                            su2::hybrid_step_soa(lat_c, beta, cfg.n_hb, cfg.n_or, soa_rngs_cold);
+                        }
+                        P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette_soa(lat_c);
+                        L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov_soa(lat_c);
+                    }
+                } else {
+                    su2::Lattice lat_c(LS, LS, LS, cfg.Lt);
+                    lat_c.cold_start();
+                    for (int sw = 0; sw < cfg.n_therm; sw++) {
+                        su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, aos_rngs_cold);
+                    }
+                    for (int m = 0; m < cfg.n_meas; m++) {
+                        for (int sk = 0; sk < cfg.n_skip; sk++) {
+                            su2::hybrid_step_parallel(lat_c, beta, cfg.n_hb, cfg.n_or, aos_rngs_cold);
+                        }
+                        P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_c);
+                        L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_c);
+                    }
                 }
 
                 evaluate_and_record(file_cold, beta, LS, cfg.jk_bin_size, P_ts, L_ts);
@@ -142,20 +170,35 @@ void run_scan(const su2::SimConfig& cfg) {
             }
 
             if (cfg.run_hot) {
-                su2::Lattice lat_h(LS, LS, LS, cfg.Lt);
-                lat_h.hot_start(rngs_hot[0]);
-                for (int sw = 0; sw < cfg.n_therm; sw++) {
-                    su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, rngs_hot);
-                }
-
                 std::vector<double> P_ts(static_cast<std::size_t>(cfg.n_meas));
                 std::vector<double> L_ts(static_cast<std::size_t>(cfg.n_meas));
-                for (int m = 0; m < cfg.n_meas; m++) {
-                    for (int sk = 0; sk < cfg.n_skip; sk++) {
-                        su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, rngs_hot);
+
+                if (use_soa) {
+                    su2::LatticeSoA lat_h(LS, LS, LS, cfg.Lt);
+                    lat_h.hot_start_parallel(soa_rngs_hot);
+                    for (int sw = 0; sw < cfg.n_therm; sw++) {
+                        su2::hybrid_step_soa(lat_h, beta, cfg.n_hb, cfg.n_or, soa_rngs_hot);
                     }
-                    P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_h);
-                    L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_h);
+                    for (int m = 0; m < cfg.n_meas; m++) {
+                        for (int sk = 0; sk < cfg.n_skip; sk++) {
+                            su2::hybrid_step_soa(lat_h, beta, cfg.n_hb, cfg.n_or, soa_rngs_hot);
+                        }
+                        P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette_soa(lat_h);
+                        L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov_soa(lat_h);
+                    }
+                } else {
+                    su2::Lattice lat_h(LS, LS, LS, cfg.Lt);
+                    lat_h.hot_start(aos_rngs_hot[0]);
+                    for (int sw = 0; sw < cfg.n_therm; sw++) {
+                        su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, aos_rngs_hot);
+                    }
+                    for (int m = 0; m < cfg.n_meas; m++) {
+                        for (int sk = 0; sk < cfg.n_skip; sk++) {
+                            su2::hybrid_step_parallel(lat_h, beta, cfg.n_hb, cfg.n_or, aos_rngs_hot);
+                        }
+                        P_ts[static_cast<std::size_t>(m)] = su2::measure_plaquette(lat_h);
+                        L_ts[static_cast<std::size_t>(m)] = su2::measure_polyakov(lat_h);
+                    }
                 }
 
                 evaluate_and_record(file_hot, beta, LS, cfg.jk_bin_size, P_ts, L_ts);
@@ -188,7 +231,11 @@ int main(int argc, char** argv) {
         run_scan(cfg);
     }
     if (cfg.mode == su2::RunMode::All || cfg.mode == su2::RunMode::BenchmarkOnly) {
-        su2::run_benchmark(cfg.out_dir, cfg.bench_ls, cfg.bench_lt, cfg.bench_sweeps, cfg.bench_beta, cfg.n_hb, cfg.n_or);
+        su2::run_benchmark(cfg.out_dir, cfg.bench_ls, cfg.bench_lt, cfg.bench_sweeps,
+                           cfg.bench_beta, cfg.n_hb, cfg.n_or, cfg.layout);
+    }
+    if (cfg.mode == su2::RunMode::Roofline) {
+        su2::run_roofline_suite(cfg.out_dir, cfg.bench_beta, cfg.n_hb, cfg.n_or);
     }
 
     return 0;
