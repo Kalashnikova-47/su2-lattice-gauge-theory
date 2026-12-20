@@ -44,4 +44,8 @@ if(BUILD_TESTING)
     add_executable(test_rng tests/test_rng.cpp)
     target_link_libraries(test_rng PRIVATE su2_headers)
     add_test(NAME rng_streams COMMAND test_rng)
+
+    add_executable(test_hpc_soa tests/test_hpc_soa.cpp)
+    target_link_libraries(test_hpc_soa PRIVATE su2_headers)
+    add_test(NAME hpc_soa_layout COMMAND test_hpc_soa)
 endif()
